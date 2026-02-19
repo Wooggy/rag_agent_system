@@ -9,7 +9,7 @@ from alembic import context
 # Add backend root to sys.path for imports
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from app.models.base import Base  # noqa: E402
+from app.models import Base  # noqa: E402 — imports all models for autogenerate
 from app.settings import get_settings  # noqa: E402
 
 settings = get_settings()
