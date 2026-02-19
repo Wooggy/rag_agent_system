@@ -10,8 +10,10 @@ from app.ingestion.chunker import SmartChunker
 from app.ingestion.embedder import EmbedderClient
 from app.ingestion.loader import DocumentLoader
 from app.llm.client import OllamaClient
+from app.retriever.hybrid import HybridRetriever
 from app.schemas.ingest import ChunkResult, IngestRequest, IngestResponse
 from app.schemas.query import QueryRequest, QueryResponse, SourceInfo
+from app.schemas.search import SearchRequest, SearchResponse, SearchResult
 from app.services.qdrant import QdrantService
 
 router = APIRouter(tags=["agent"])
@@ -212,3 +214,27 @@ async def query_stream(request: QueryRequest):
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.post("/search", response_model=SearchResponse)
+async def search(request: SearchRequest):
+    """Прямой поиск по базе знаний без LLM генерации."""
+    retriever = HybridRetriever()
+    documents = await retriever.retrieve(
+        query=request.query,
+        module_id=request.module_id,
+        folder_id=request.folder_id,
+        limit=request.limit,
+    )
+
+    results = [
+        SearchResult(
+            chunk_id=doc["chunk_id"],
+            document_id=doc["document_id"],
+            content=doc["content"],
+            relevance_score=doc.get("relevance_score", 0.0),
+        )
+        for doc in documents
+    ]
+
+    return SearchResponse(results=results, query=request.query)
