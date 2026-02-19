@@ -31,6 +31,12 @@ class RedisSettings(BaseSettings):
         return f"redis://{self.REDIS_HOST}:{self.REDIS_PORT}/0"
 
 
+class StorageSettings(BaseSettings):
+    """Настройки файлового хранилища"""
+
+    STORAGE_PATH: str = "/storage"
+
+
 class AgentSettings(BaseSettings):
     """Настройки подключения к Agent сервису"""
 
@@ -48,6 +54,7 @@ class CORSSettings(BaseSettings):
 class Settings(
     PostgresSettings,
     RedisSettings,
+    StorageSettings,
     AgentSettings,
     CORSSettings,
 ):

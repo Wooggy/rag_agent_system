@@ -19,6 +19,12 @@ class QdrantSettings(BaseSettings):
     QDRANT_URL: str = "http://qdrant:6333"
 
 
+class InferenceSettings(BaseSettings):
+    """Настройки подключения к Inference сервису"""
+
+    INFERENCE_URL: str = "http://inference:8002"
+
+
 class RAGSettings(BaseSettings):
     """Настройки RAG pipeline"""
 
@@ -27,10 +33,20 @@ class RAGSettings(BaseSettings):
     MIN_RELEVANCE_SCORE: float = 0.3
 
 
+class ChunkingSettings(BaseSettings):
+    """Настройки chunking"""
+
+    PARENT_CHUNK_SIZE: int = 1500
+    CHILD_CHUNK_SIZE: int = 300
+    CHUNK_OVERLAP: int = 50
+
+
 class Settings(
     OllamaSettings,
     QdrantSettings,
+    InferenceSettings,
     RAGSettings,
+    ChunkingSettings,
 ):
     """Настройки agent сервиса"""
 
