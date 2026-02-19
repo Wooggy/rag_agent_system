@@ -1,11 +1,17 @@
+import json
 import uuid
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 
+from app.graph.builder import build_rag_graph
+from app.graph.state import RAGState
 from app.ingestion.chunker import SmartChunker
 from app.ingestion.embedder import EmbedderClient
 from app.ingestion.loader import DocumentLoader
+from app.llm.client import OllamaClient
 from app.schemas.ingest import ChunkResult, IngestRequest, IngestResponse
+from app.schemas.query import QueryRequest, QueryResponse, SourceInfo
 from app.services.qdrant import QdrantService
 
 router = APIRouter(tags=["agent"])
@@ -103,4 +109,106 @@ async def ingest_document(request: IngestRequest):
         parent_chunks=parent_count,
         child_chunks=child_count,
         chunks=all_results,
+    )
+
+
+def _build_sources(documents: list[dict]) -> list[SourceInfo]:
+    """Преобразовать документы из графа в список SourceInfo."""
+    return [
+        SourceInfo(
+            chunk_id=doc["chunk_id"],
+            document_id=doc["document_id"],
+            content=doc["content"],
+            relevance_score=doc.get("relevance_score", 0.0),
+        )
+        for doc in documents
+    ]
+
+
+@router.post("/query", response_model=QueryResponse)
+async def query(request: QueryRequest):
+    """RAG query: retrieve → grade → generate (с self-correction)."""
+    graph = build_rag_graph()
+
+    initial_state: RAGState = {
+        "query": request.query,
+        "module_id": request.module_id,
+        "folder_id": request.folder_id,
+        "documents": [],
+        "relevant": False,
+        "answer": "",
+        "retries": 0,
+    }
+
+    result = await graph.ainvoke(initial_state)
+
+    return QueryResponse(
+        answer=result["answer"],
+        sources=_build_sources(result["documents"]),
+        query=result["query"],
+        retries=result["retries"],
+    )
+
+
+@router.post("/query/stream")
+async def query_stream(request: QueryRequest):
+    """RAG query со стримингом ответа (SSE).
+
+    Retrieve → grade → rewrite loop, затем стриминг генерации.
+    Events: source (JSON), token (text), done (JSON).
+    """
+    from app.graph.nodes import (
+        GENERATE_PROMPT,
+        MAX_RETRIES,
+        grade,
+        retrieve,
+        rewrite,
+        should_generate,
+    )
+
+    async def event_stream():
+        state: RAGState = {
+            "query": request.query,
+            "module_id": request.module_id,
+            "folder_id": request.folder_id,
+            "documents": [],
+            "relevant": False,
+            "answer": "",
+            "retries": 0,
+        }
+
+        # Retrieve → grade → rewrite loop
+        while True:
+            state = await retrieve(state)
+            state = await grade(state)
+
+            decision = should_generate(state)
+            if decision == "generate":
+                break
+            state = await rewrite(state)
+
+        # Sources
+        sources = _build_sources(state["documents"])
+        yield f"event: sources\ndata: {json.dumps([s.model_dump() for s in sources])}\n\n"
+
+        # Stream generation
+        llm = OllamaClient()
+        context = "\n---\n".join(d["content"] for d in state["documents"])
+        prompt = GENERATE_PROMPT.format(context=context, query=state["query"])
+
+        async for token in llm.generate_stream(prompt):
+            payload = json.dumps({"token": token})
+            yield f"event: token\ndata: {payload}\n\n"
+
+        # Done
+        done_data = json.dumps({
+            "query": state["query"],
+            "retries": state["retries"],
+        })
+        yield f"event: done\ndata: {done_data}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
