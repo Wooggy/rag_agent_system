@@ -30,6 +30,12 @@ services:
     volumes:
       - ollama_data:/root/.ollama
 
+  inference:
+    build: ./inference
+    ports:
+      - "${INFERENCE_PORT:-8002}:8002"
+    env_file: .env
+
   agent:
     build: ./agent
     ports:
@@ -38,6 +44,7 @@ services:
     depends_on:
       - qdrant
       - ollama
+      - inference
 
   backend:
     build: ./backend
