@@ -7,6 +7,8 @@ from app.db.deps import get_session
 from app.models.document import Document, DocumentStatus
 from app.repositories.document import DocumentRepository
 from app.schemas.document import DocumentRead, DocumentWithStats
+from app.services.storage import StorageService
+from app.worker.tasks import process_document
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -35,15 +37,28 @@ async def upload_document(
     folder_id: uuid.UUID | None = None,
     repo: DocumentRepository = Depends(get_repo),
 ):
-    # TODO: сохранение файла через StorageService + Celery таск
     document = Document(
         module_id=module_id,
         folder_id=folder_id,
         filename=file.filename or "unknown",
-        file_path="",  # будет заполнено StorageService
+        file_path="",
         status=DocumentStatus.UPLOADED,
     )
-    return await repo.add(document)
+    document = await repo.add(document)
+
+    # Сохранить файл
+    storage = StorageService()
+    content = await file.read()
+    file_path = await storage.save_document(document.id, document.filename, content)
+
+    document.file_path = file_path
+    await repo.session.flush()
+    await repo.session.refresh(document)
+
+    # Запустить обработку в фоне
+    process_document.delay(str(document.id))
+
+    return document
 
 
 @router.get("/{document_id}", response_model=DocumentWithStats)
@@ -82,5 +97,9 @@ async def delete_document(
     document = await repo.get_by_id(document_id)
     if not document:
         raise HTTPException(status_code=404, detail="Document not found")
-    # TODO: удаление файла через StorageService + векторов из Qdrant
+
+    # Удалить файлы
+    storage = StorageService()
+    await storage.delete_document(document.id)
+
     await repo.delete(document_id)
